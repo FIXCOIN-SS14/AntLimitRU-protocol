@@ -1,7 +1,7 @@
 # Roadmap / План
 - [x] 1. Foundation / основа: workspace, ALWP draft, framing, tests, CI
 - [ ] 2. Security / безопасность: mTLS done; key storage, revocation pending / mTLS готов; нет хранения ключей и отзыва
-- [ ] 3. First connection / первое соединение
+- [x] 3. First connection / первое соединение: localhost echo over TCP + TLS, traffic counters / эхо на localhost, счётчики трафика
 - [ ] 4. Windows client
 - [ ] 5. Multi-server
 - [ ] 6. Linux, macOS, Android, iOS

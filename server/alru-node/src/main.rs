@@ -1,0 +1,91 @@
+//! ALRU test node and client: `keygen`, `serve`, `ping`.
+
+use std::net::SocketAddr;
+use std::path::Path;
+use std::sync::Arc;
+
+use alru_core::Client;
+use alru_monitor::Traffic;
+use alru_security::rustls_types::CertificateDer;
+use alru_security::{client_config, server_config, write_new, Authority, Error, Identity};
+use tokio::net::TcpListener;
+use tokio::sync::Semaphore;
+
+const NODE_NAME: &str = "node.alru";
+const MAX_CONNECTIONS: usize = 128;
+const USAGE: &str = "usage:
+  alru-node keygen <dir>
+  alru-node serve <ip:port> <dir>
+  alru-node ping <ip:port> <dir> [message]";
+
+fn keygen(dir: &Path) -> Result<(), Error> {
+    std::fs::create_dir_all(dir)?;
+    let ca = Authority::generate()?;
+    write_new(&dir.join("ca.crt"), &ca.certificate(), false)?;
+    ca.issue_server(NODE_NAME)?.save(dir, "node")?;
+    ca.issue_client("client")?.save(dir, "client")
+}
+
+fn authority(dir: &Path) -> Result<CertificateDer<'static>, Error> {
+    Ok(std::fs::read(dir.join("ca.crt"))?.into())
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Error> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args.as_slice() {
+        ["keygen", dir] => {
+            keygen(Path::new(dir))?;
+            println!("keys written to {dir}; keep *.key secret");
+        }
+        ["serve", address, dir] => {
+            let dir = Path::new(dir);
+            let config = server_config(authority(dir)?, &Identity::load(dir, "node")?)?;
+            let listener = TcpListener::bind(address.parse::<SocketAddr>()?).await?;
+            println!("listening on {}", listener.local_addr()?);
+            let limit = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+            loop {
+                let permit = limit.clone().acquire_owned().await?;
+                let (tcp, peer) = match listener.accept().await {
+                    Ok(accepted) => accepted,
+                    Err(e) => {
+                        eprintln!("accept: {e}");
+                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                        continue;
+                    }
+                };
+                let config = config.clone();
+                tokio::spawn(async move {
+                    let traffic = Arc::new(Traffic::default());
+                    let result = alru_core::serve(tcp, config, traffic.clone()).await;
+                    println!(
+                        "{peer}: {result:?}, received {} B, sent {} B",
+                        traffic.received(),
+                        traffic.sent()
+                    );
+                    drop(permit);
+                });
+            }
+        }
+        ["ping", address, dir, rest @ ..] if rest.len() <= 1 => {
+            let dir = Path::new(dir);
+            let config = client_config(authority(dir)?, &Identity::load(dir, "client")?)?;
+            let traffic = Arc::new(Traffic::default());
+            let mut client =
+                Client::connect(address.parse()?, NODE_NAME, config, traffic.clone()).await?;
+            println!("connected, ping {:?}", client.ping().await?);
+            let message = rest.first().copied().unwrap_or("hello");
+            let echo = client.echo(message.as_bytes()).await?;
+            println!("echo: {}", String::from_utf8_lossy(&echo));
+            client.close().await?;
+            println!(
+                "ALWP bytes: sent {}, received {}",
+                traffic.sent(),
+                traffic.received()
+            );
+        }
+        _ => return Err(USAGE.into()),
+    }
+    Ok(())
+}

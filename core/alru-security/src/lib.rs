@@ -14,6 +14,12 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::server::WebPkiClientVerifier;
 use rustls::{ClientConfig, RootCertStore, ServerConfig};
 
+/// `rustls` types needed to use the configurations.
+pub mod rustls_types {
+    pub use rustls::pki_types::{CertificateDer, ServerName};
+    pub use rustls::{ClientConfig, ServerConfig};
+}
+
 /// ALPN identifier; peers speaking anything else are rejected.
 pub const ALPN: &[u8] = b"alwp/1";
 
@@ -111,4 +117,36 @@ pub fn client_config(
         .with_client_auth_cert(vec![id.cert.clone()], id.key())?;
     config.alpn_protocols = vec![ALPN.to_vec()];
     Ok(Arc::new(config))
+}
+
+impl Identity {
+    /// Write `<name>.crt` and `<name>.key` (DER). The key file is owner-only on Unix.
+    /// Existing files are never overwritten.
+    pub fn save(&self, dir: &std::path::Path, name: &str) -> Result<(), Error> {
+        write_new(&dir.join(format!("{name}.crt")), &self.cert, false)?;
+        write_new(&dir.join(format!("{name}.key")), &self.key, true)
+    }
+
+    /// Read files written by [`Identity::save`].
+    pub fn load(dir: &std::path::Path, name: &str) -> Result<Self, Error> {
+        Ok(Self {
+            cert: std::fs::read(dir.join(format!("{name}.crt")))?.into(),
+            key: std::fs::read(dir.join(format!("{name}.key")))?,
+        })
+    }
+}
+
+/// Create a file that must not exist yet.
+pub fn write_new(path: &std::path::Path, data: &[u8], private: bool) -> Result<(), Error> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    std::io::Write::write_all(&mut options.open(path)?, data)?;
+    Ok(())
 }

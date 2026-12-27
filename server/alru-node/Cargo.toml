@@ -7,3 +7,12 @@ rust-version.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+alru-core = { path = "../../core/alru-core" }
+alru-monitor = { path = "../../core/alru-monitor" }
+alru-security = { path = "../../core/alru-security" }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+
+[dev-dependencies]
+alru-protocol = { path = "../../core/alru-protocol" }

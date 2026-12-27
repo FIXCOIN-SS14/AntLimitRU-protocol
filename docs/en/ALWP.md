@@ -1,6 +1,6 @@
 # AntiLimitRU Wire Protocol (ALWP) v1 — draft
 
-**Status:** framing, version list and replay window are implemented. TLS configuration exists, but no session or transport uses it yet. Do not use for real traffic.
+**Status:** framing, version list and replay window are implemented. Hello, HelloAck, Ping, Pong, Data and Close work over TCP + TLS; Auth is done by TLS, so Auth/AuthAck are unused. Do not use for real traffic.
 
 ## Packet (big-endian)
 | Offset | Size | Field |
@@ -27,7 +27,7 @@ Hello payload: count (1..16) followed by version bytes. The server picks the hig
 
 The header version is 1 for Hello. Version negotiation must later be bound into the authenticated handshake to prevent downgrade.
 
-## Security layer (implemented, not yet connected to a transport)
+## Security layer (used by the TCP transport)
 `alru-security` builds TLS 1.3 configurations (`rustls`, aws-lc-rs, hybrid post-quantum key exchange preferred) with mutual authentication against a private CA, ALPN `alwp/1`.
-ALWP will run **inside** TLS, so the 16-byte tag must be all zero and is ignored; TLS provides encryption, integrity, replay protection and key updates.
+ALWP runs **inside** TLS, so the 16-byte tag must be all zero and is ignored; TLS provides encryption, integrity, replay protection and key updates.
 Limitations: no certificate revocation; keys are held in memory only, storage is not implemented; TLS does not hide that a connection exists.

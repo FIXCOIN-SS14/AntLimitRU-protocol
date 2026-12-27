@@ -7,3 +7,11 @@ rust-version.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+alru-protocol = { path = "../alru-protocol" }
+alru-transport = { path = "../alru-transport" }
+alru-monitor = { path = "../alru-monitor" }
+alru-security = { path = "../alru-security" }
+tokio = { version = "1", features = ["io-util", "net", "time"] }
+tokio-rustls = { version = "0.26", default-features = false }
