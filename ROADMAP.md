@@ -1,6 +1,6 @@
 # Roadmap / План
-- [ ] 1. Foundation / основа: workspace, ALWP draft, framing, tests, CI (CI not yet run / ещё не запускался)
-- [ ] 2. Security / безопасность
+- [x] 1. Foundation / основа: workspace, ALWP draft, framing, tests, CI
+- [ ] 2. Security / безопасность: mTLS done; key storage, revocation pending / mTLS готов; нет хранения ключей и отзыва
 - [ ] 3. First connection / первое соединение
 - [ ] 4. Windows client
 - [ ] 5. Multi-server

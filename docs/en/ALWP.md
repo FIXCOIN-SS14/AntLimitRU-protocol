@@ -1,6 +1,6 @@
 # AntiLimitRU Wire Protocol (ALWP) v1 — draft
 
-**Status:** framing, version list and replay window are implemented. Handshake, authentication, encryption and key rotation are **specified only as message types**. Do not use for real traffic.
+**Status:** framing, version list and replay window are implemented. TLS configuration exists, but no session or transport uses it yet. Do not use for real traffic.
 
 ## Packet (big-endian)
 | Offset | Size | Field |
@@ -27,7 +27,7 @@ Hello payload: count (1..16) followed by version bytes. The server picks the hig
 
 The header version is 1 for Hello. Version negotiation must later be bound into the authenticated handshake to prevent downgrade.
 
-## Security (Phase 2)
-Proposed: the Noise Protocol Framework (audited-library choice to be reviewed, e.g. `snow`) or TLS 1.3 via `rustls` with mutual authentication. The header is associated data; the tag field carries the AEAD tag. Keys are per direction. The 64-entry replay window applies only after tag verification.
-
-**Current limitations:** no confidentiality, integrity or authentication. The tag is not checked. The `ALWP` magic makes traffic trivially identifiable.
+## Security layer (implemented, not yet connected to a transport)
+`alru-security` builds TLS 1.3 configurations (`rustls`, aws-lc-rs, hybrid post-quantum key exchange preferred) with mutual authentication against a private CA, ALPN `alwp/1`.
+ALWP will run **inside** TLS, so the 16-byte tag must be all zero and is ignored; TLS provides encryption, integrity, replay protection and key updates.
+Limitations: no certificate revocation; keys are held in memory only, storage is not implemented; TLS does not hide that a connection exists.

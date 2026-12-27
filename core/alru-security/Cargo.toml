@@ -7,3 +7,7 @@ rust-version.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std"] }
+rcgen = { version = "0.13", default-features = false, features = ["pem", "ring"] }
