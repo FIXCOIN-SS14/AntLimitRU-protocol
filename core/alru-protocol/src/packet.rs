@@ -4,10 +4,10 @@ use crate::{DecodeError, EncodeError, VERSION};
 pub const MAGIC: [u8; 4] = *b"ALWP";
 /// Fixed header length in bytes.
 pub const HEADER_LEN: usize = 26;
-/// Authentication tag length in bytes.
-pub const TAG_LEN: usize = 16;
 /// Largest allowed payload in bytes.
 pub const MAX_PAYLOAD_LEN: usize = 16 * 1024;
+/// Largest allowed `Ping` or `Pong` payload.
+pub const MAX_CONTROL_LEN: usize = 64;
 
 /// Kind of message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,22 +17,16 @@ pub enum MessageType {
     Hello = 1,
     /// Server selects a version and session.
     HelloAck = 2,
-    /// Authentication data.
-    Auth = 3,
-    /// Authentication result.
-    AuthAck = 4,
     /// Tunnelled data.
-    Data = 5,
+    Data = 3,
     /// Health check request.
-    Ping = 6,
+    Ping = 4,
     /// Health check reply.
-    Pong = 7,
-    /// Key rotation.
-    KeyUpdate = 8,
+    Pong = 5,
     /// Session termination.
-    Close = 9,
+    Close = 6,
     /// Error report.
-    Error = 10,
+    Error = 7,
 }
 
 impl TryFrom<u8> for MessageType {
@@ -42,16 +36,27 @@ impl TryFrom<u8> for MessageType {
         Ok(match v {
             1 => Hello,
             2 => HelloAck,
-            3 => Auth,
-            4 => AuthAck,
-            5 => Data,
-            6 => Ping,
-            7 => Pong,
-            8 => KeyUpdate,
-            9 => Close,
-            10 => Error,
+            3 => Data,
+            4 => Ping,
+            5 => Pong,
+            6 => Close,
+            7 => Error,
             other => return Err(DecodeError::UnknownType(other)),
         })
+    }
+}
+
+impl MessageType {
+    /// Whether a payload of `len` bytes is allowed for this type.
+    pub fn allows_length(self, len: usize) -> bool {
+        match self {
+            Self::Hello => (2..=17).contains(&len),
+            Self::HelloAck => len == 1,
+            Self::Data => len <= MAX_PAYLOAD_LEN,
+            Self::Ping | Self::Pong => len <= MAX_CONTROL_LEN,
+            Self::Close => len == 0,
+            Self::Error => len == 2,
+        }
     }
 }
 
@@ -72,16 +77,14 @@ pub struct Packet {
     pub sequence: u64,
     /// Message payload.
     pub payload: Vec<u8>,
-    /// Authentication tag. NOT verified by this crate.
-    pub tag: [u8; TAG_LEN],
 }
 
 impl Packet {
-    /// Header bytes; a secure layer must authenticate these.
+    /// Serialized header. Fails if the payload length is not allowed for the type.
     pub fn header(&self) -> Result<[u8; HEADER_LEN], EncodeError> {
         let len = self.payload.len();
-        if len > MAX_PAYLOAD_LEN {
-            return Err(EncodeError::PayloadTooLarge(len));
+        if !self.message_type.allows_length(len) {
+            return Err(EncodeError::BadLength(len));
         }
         let mut h = [0u8; HEADER_LEN];
         h[0..4].copy_from_slice(&MAGIC);
@@ -94,11 +97,10 @@ impl Packet {
         Ok(h)
     }
 
-    /// Serialize as header, payload, tag.
+    /// Serialize as header and payload.
     pub fn encode(&self) -> Result<Vec<u8>, EncodeError> {
         let mut out = self.header()?.to_vec();
         out.extend_from_slice(&self.payload);
-        out.extend_from_slice(&self.tag);
         Ok(out)
     }
 
@@ -121,10 +123,10 @@ impl Packet {
             return Err(DecodeError::ReservedFlags(flags));
         }
         let len = usize::from(u16::from_be_bytes([buf[24], buf[25]]));
-        if len > MAX_PAYLOAD_LEN {
-            return Err(DecodeError::PayloadTooLarge(len));
+        if !message_type.allows_length(len) {
+            return Err(DecodeError::BadLength(len));
         }
-        let total = HEADER_LEN + len + TAG_LEN;
+        let total = HEADER_LEN + len;
         if buf.len() < total {
             return Err(DecodeError::Incomplete { needed: total });
         }
@@ -133,15 +135,12 @@ impl Packet {
             b.copy_from_slice(&buf[i..i + 8]);
             u64::from_be_bytes(b)
         };
-        let mut tag = [0u8; TAG_LEN];
-        tag.copy_from_slice(&buf[HEADER_LEN + len..total]);
         let packet = Self {
             message_type,
             flags: Flags(flags),
             session_id: u64_at(8),
             sequence: u64_at(16),
-            payload: buf[HEADER_LEN..HEADER_LEN + len].to_vec(),
-            tag,
+            payload: buf[HEADER_LEN..total].to_vec(),
         };
         Ok((packet, total))
     }

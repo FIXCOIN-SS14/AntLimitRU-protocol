@@ -31,6 +31,7 @@ dependencies = [
  "alru-protocol",
  "alru-security",
  "tokio",
+ "tokio-rustls",
  "tun",
 ]
 

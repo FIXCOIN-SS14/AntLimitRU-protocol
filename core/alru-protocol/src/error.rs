@@ -16,8 +16,8 @@ pub enum DecodeError {
     UnknownType(u8),
     /// Reserved flag bits are set.
     ReservedFlags(u16),
-    /// Declared payload length exceeds the limit.
-    PayloadTooLarge(usize),
+    /// Payload length is not allowed for the message type.
+    BadLength(usize),
     /// Payload contents are malformed.
     MalformedPayload,
 }
@@ -25,8 +25,8 @@ pub enum DecodeError {
 /// Reason a packet could not be serialized.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EncodeError {
-    /// Payload exceeds [`crate::MAX_PAYLOAD_LEN`].
-    PayloadTooLarge(usize),
+    /// Payload length is not allowed for the message type.
+    BadLength(usize),
 }
 
 /// Code carried in the payload of an `Error` message.
@@ -37,12 +37,23 @@ pub enum ErrorCode {
     Malformed = 1,
     /// No common protocol version.
     Version = 2,
-    /// Authentication failed.
-    Auth = 3,
-    /// Unexpected message for the session state.
-    State = 4,
+    /// Message not allowed in the current state.
+    State = 3,
     /// Internal failure.
-    Internal = 5,
+    Internal = 4,
+}
+
+impl TryFrom<u16> for ErrorCode {
+    type Error = DecodeError;
+    fn try_from(v: u16) -> Result<Self, DecodeError> {
+        Ok(match v {
+            1 => Self::Malformed,
+            2 => Self::Version,
+            3 => Self::State,
+            4 => Self::Internal,
+            _ => return Err(DecodeError::MalformedPayload),
+        })
+    }
 }
 
 impl fmt::Display for DecodeError {

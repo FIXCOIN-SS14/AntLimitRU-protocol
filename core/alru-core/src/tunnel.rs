@@ -7,14 +7,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use alru_monitor::Traffic;
-use alru_protocol::{MessageType, MAX_PAYLOAD_LEN};
+use alru_protocol::{ErrorCode, MessageType, MAX_PAYLOAD_LEN};
 use alru_security::rustls_types::ServerConfig;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc::{channel, Receiver, Sender};
 use tokio::time::{interval, MissedTickBehavior};
 
-use crate::{accept, invalid, Client, Session, IDLE_TIMEOUT};
+use crate::{accept, code_of, violation, Client, Session, IDLE_TIMEOUT};
 
 /// Tunnel address of the node.
 pub const NODE_IP: Ipv4Addr = Ipv4Addr::new(10, 77, 0, 1);
@@ -31,6 +31,12 @@ pub fn ipv4_addresses(packet: &[u8]) -> Option<(Ipv4Addr, Ipv4Addr)> {
     }
     let at = |i: usize| Ipv4Addr::new(packet[i], packet[i + 1], packet[i + 2], packet[i + 3]);
     Some((at(12), at(16)))
+}
+
+/// Control message the receiving half asks the sending half to send.
+enum Reply {
+    Pong(Vec<u8>),
+    Error(ErrorCode, io::Error),
 }
 
 /// Which packets from the peer may reach the local adapter.
@@ -71,27 +77,42 @@ async fn run<S: AsyncRead + AsyncWrite + Unpin>(
         next_send: session.next_send,
         next_recv: 0,
     };
-    let (pong_tx, mut pong_rx) = channel::<Vec<u8>>(4);
+    let (reply_tx, mut reply_rx) = channel::<Reply>(4);
+    let failures = reply_tx.clone();
 
     let incoming = async move {
-        loop {
-            let packet = reader.recv(IDLE_TIMEOUT).await?;
-            if packet.session_id != reader.id {
-                return Err(invalid("wrong session"));
-            }
-            match packet.message_type {
-                MessageType::Data if allow.check(&packet.payload) => {
-                    // A full queue drops the packet, as a network would.
-                    let _ = to_device.try_send(packet.payload);
+        let result: io::Result<()> = async {
+            loop {
+                let packet = reader.recv(IDLE_TIMEOUT).await?;
+                if packet.session_id != reader.id {
+                    return Err(violation(ErrorCode::State, "wrong session"));
                 }
-                MessageType::Data => {}
-                MessageType::Ping => {
-                    let _ = pong_tx.try_send(packet.payload);
+                match packet.message_type {
+                    MessageType::Data if allow.check(&packet.payload) => {
+                        // A full queue drops the packet, as a network would.
+                        let _ = to_device.try_send(packet.payload);
+                    }
+                    MessageType::Data => {}
+                    MessageType::Ping => {
+                        let _ = reply_tx.try_send(Reply::Pong(packet.payload));
+                    }
+                    MessageType::Pong => {}
+                    MessageType::Close => return Ok(()),
+                    _ => return Err(violation(ErrorCode::State, "unexpected message")),
                 }
-                MessageType::Pong => {}
-                MessageType::Close => return Ok(()),
-                _ => return Err(invalid("unexpected message")),
             }
+        }
+        .await;
+        match result.map_err(|e| (code_of(&e), e)) {
+            Err((Some(code), e)) => {
+                // The sending half reports it and ends the tunnel.
+                if failures.send(Reply::Error(code, e)).await.is_ok() {
+                    std::future::pending::<()>().await;
+                }
+                Ok(())
+            }
+            Err((None, e)) => Err(e),
+            Ok(()) => Ok(()),
         }
     };
 
@@ -108,9 +129,15 @@ async fn run<S: AsyncRead + AsyncWrite + Unpin>(
                         writer.send(MessageType::Data, packet).await?;
                     }
                 }
-                Some(payload) = pong_rx.recv() => {
-                    writer.send(MessageType::Pong, payload).await?;
-                }
+                Some(reply) = reply_rx.recv() => match reply {
+                    Reply::Pong(payload) => writer.send(MessageType::Pong, payload).await?,
+                    Reply::Error(code, error) => {
+                        let payload = (code as u16).to_be_bytes().to_vec();
+                        writer.send(MessageType::Error, payload).await?;
+                        writer.link.shutdown().await?;
+                        return Err(error);
+                    }
+                },
                 _ = timer.tick(), if keepalive => {
                     writer.send(MessageType::Ping, Vec::new()).await?;
                 }

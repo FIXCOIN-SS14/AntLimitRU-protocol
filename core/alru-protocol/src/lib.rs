@@ -1,15 +1,13 @@
 //! ALWP (AntiLimitRU Wire Protocol), version 1: framing and validation.
 //!
-//! This crate provides **no encryption or authentication**. It only carries
-//! the 16-byte tag field that a secure layer will fill and verify.
+//! ALWP has no encryption of its own: it must run inside an authenticated,
+//! encrypted, ordered stream (TLS 1.3).
 //! See `docs/en/ALWP.md`.
 
 mod error;
 mod packet;
-mod replay;
 mod version;
 
 pub use error::{DecodeError, EncodeError, ErrorCode};
-pub use packet::{Flags, MessageType, Packet, HEADER_LEN, MAGIC, MAX_PAYLOAD_LEN, TAG_LEN};
-pub use replay::{ReplayWindow, WINDOW_SIZE};
+pub use packet::{Flags, MessageType, Packet, HEADER_LEN, MAGIC, MAX_CONTROL_LEN, MAX_PAYLOAD_LEN};
 pub use version::{decode_versions, encode_versions, negotiate, SUPPORTED_VERSIONS, VERSION};

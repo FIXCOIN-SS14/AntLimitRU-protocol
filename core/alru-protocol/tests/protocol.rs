@@ -9,7 +9,6 @@ fn sample(len: usize) -> Packet {
         session_id: 0x0102_0304_0506_0708,
         sequence: 9,
         payload: vec![0xAB; len],
-        tag: [7; TAG_LEN],
     }
 }
 
@@ -25,10 +24,10 @@ fn round_trip_at_limits() {
 #[test]
 fn wire_layout_is_stable() {
     let b = sample(2).encode().unwrap();
-    assert_eq!(&b[..8], b"ALWP\x01\x05\x00\x00");
+    assert_eq!(&b[..8], b"ALWP\x01\x03\x00\x00");
     assert_eq!(&b[8..16], &[1, 2, 3, 4, 5, 6, 7, 8]);
     assert_eq!(&b[16..26], &[0, 0, 0, 0, 0, 0, 0, 9, 0, 2]);
-    assert_eq!(b.len(), HEADER_LEN + 2 + TAG_LEN);
+    assert_eq!(b.len(), HEADER_LEN + 2);
 }
 
 #[test]
@@ -63,7 +62,7 @@ fn rejects_invalid_fields() {
     assert_eq!(with(4, 2), DecodeError::UnsupportedVersion(2));
     assert_eq!(with(5, 0), DecodeError::UnknownType(0));
     assert_eq!(with(7, 1), DecodeError::ReservedFlags(1));
-    assert_eq!(with(24, 0xFF), DecodeError::PayloadTooLarge(0xFF00));
+    assert_eq!(with(24, 0xFF), DecodeError::BadLength(0xFF00));
     assert!(sample(MAX_PAYLOAD_LEN + 1).encode().is_err());
 }
 
@@ -84,19 +83,65 @@ fn random_input_never_panics() {
     }
 }
 
+/// Test vectors from docs/*/ALWP.md.
 #[test]
-fn replay_window() {
-    let mut w = ReplayWindow::default();
-    assert!(w.accept(100));
-    assert!(!w.accept(100));
-    assert!(w.accept(99));
-    assert!(!w.accept(99));
-    assert!(w.accept(37));
-    assert!(!w.accept(36));
-    assert!(w.accept(1000));
-    assert!(!w.accept(100));
-    assert!(w.accept(u64::MAX));
-    assert!(!w.accept(u64::MAX));
+fn specification_vectors() {
+    let cases: [(MessageType, u64, u64, &[u8], &str); 3] = [
+        (
+            MessageType::Hello,
+            0,
+            0,
+            &[1, 1],
+            "414c5750 01 01 0000 0000000000000000 0000000000000000 0002 0101",
+        ),
+        (
+            MessageType::HelloAck,
+            1,
+            0,
+            &[1],
+            "414c5750 01 02 0000 0000000000000001 0000000000000000 0001 01",
+        ),
+        (
+            MessageType::Ping,
+            1,
+            1,
+            &[],
+            "414c5750 01 04 0000 0000000000000001 0000000000000001 0000",
+        ),
+    ];
+    for (message_type, session_id, sequence, payload, hex) in cases {
+        let packet = Packet {
+            message_type,
+            flags: Flags::default(),
+            session_id,
+            sequence,
+            payload: payload.to_vec(),
+        };
+        let encoded: String = packet
+            .encode()
+            .unwrap()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(encoded, hex.replace(' ', ""));
+    }
+}
+
+#[test]
+fn length_rules_per_type() {
+    use MessageType::*;
+    for (t, good, bad) in [
+        (Hello, 2, 18),
+        (HelloAck, 1, 2),
+        (Data, MAX_PAYLOAD_LEN, MAX_PAYLOAD_LEN + 1),
+        (Ping, MAX_CONTROL_LEN, MAX_CONTROL_LEN + 1),
+        (Pong, 0, 65),
+        (Close, 0, 1),
+        (Error, 2, 0),
+    ] {
+        assert!(t.allows_length(good), "{t:?}");
+        assert!(!t.allows_length(bad), "{t:?}");
+    }
 }
 
 #[test]

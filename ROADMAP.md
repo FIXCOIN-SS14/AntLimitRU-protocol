@@ -8,3 +8,6 @@
 - [ ] 7. Stable release 1.0
 
 Versioning: SemVer.
+
+ALWP 1.0 release candidate: wire format and specification done; independent audit pending.
+Кандидат ALWP 1.0: формат и спецификация готовы; независимый аудит не проводился.
