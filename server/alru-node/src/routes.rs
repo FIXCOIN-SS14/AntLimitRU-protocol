@@ -1,5 +1,5 @@
-//! Full-tunnel routes on the client (Linux and Windows). Removed on drop.
-//! IPv6 and DNS settings are not changed.
+//! Full-tunnel settings on the client (Linux and Windows), undone on drop.
+//! IPv4 goes into the tunnel, IPv6 is blocked, DNS goes through the tunnel.
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::process::Command;
@@ -7,13 +7,17 @@ use std::process::Command;
 use alru_core::tunnel::NODE_IP;
 use alru_security::Error;
 
+use crate::device::ADAPTER;
+
 /// Two halves of the address space; they win over the default route without replacing it.
 const HALVES: [(&str, &str); 2] = [("0.0.0.0", "1"), ("128.0.0.0", "1")];
 
-/// Routes added by this program.
+/// Changes made by this program.
 #[derive(Default)]
 pub struct Routes {
     undo: Vec<Vec<String>>,
+    /// Original `/etc/resolv.conf`, if it was replaced.
+    resolv: Option<Vec<u8>>,
 }
 
 fn words(line: &str) -> Vec<String> {
@@ -30,6 +34,49 @@ fn run(args: &[String]) -> Result<String, Error> {
         return Err(format!("{}: {}", args.join(" "), error.trim()).into());
     }
     Ok(text)
+}
+
+/// DNS server used while the full tunnel is up.
+pub const DNS: &str = "1.1.1.1";
+const RESOLV: &str = "/etc/resolv.conf";
+const RULE: &str = "ALRU-IPv6";
+
+fn powershell(script: &str) -> Vec<String> {
+    ["powershell", "-NoProfile", "-NonInteractive", "-Command"]
+        .into_iter()
+        .chain([script])
+        .map(str::to_owned)
+        .collect()
+}
+
+fn windows_dns_remove() -> Vec<String> {
+    powershell(
+        "Get-DnsClientNrptRule | Where-Object Comment -eq 'ALRU' | Remove-DnsClientNrptRule -Force",
+    )
+}
+
+fn windows_ipv6_unblock() -> Vec<String> {
+    words(&format!(
+        "netsh advfirewall firewall delete rule name={RULE}"
+    ))
+}
+
+/// Remove settings left behind if the client was killed. Errors for rules
+/// that do not exist are ignored.
+pub fn cleanup() {
+    let commands = if cfg!(windows) {
+        vec![windows_dns_remove(), windows_ipv6_unblock()]
+    } else {
+        vec![
+            words("ip -6 route del unreachable ::/1"),
+            words("ip -6 route del unreachable 8000::/1"),
+        ]
+    };
+    for command in commands {
+        if let Err(e) = run(&command) {
+            println!("skipped: {e}");
+        }
+    }
 }
 
 /// `via X dev Y` or `dev Y` from `ip -4 route get`.
@@ -60,8 +107,51 @@ fn windows_gateway(output: &str) -> Option<Ipv4Addr> {
 
 impl Routes {
     fn add(&mut self, add: String, delete: String) -> Result<(), Error> {
-        run(&words(&add))?;
-        self.undo.push(words(&delete));
+        self.apply(words(&add), words(&delete))
+    }
+
+    fn apply(&mut self, add: Vec<String>, undo: Vec<String>) -> Result<(), Error> {
+        run(&add)?;
+        self.undo.push(undo);
+        Ok(())
+    }
+
+    /// Make IPv6 and DNS stop bypassing the tunnel.
+    fn close_leaks(&mut self) -> Result<(), Error> {
+        if cfg!(windows) {
+            // Firewall rules block only while Windows Firewall is enabled.
+            self.apply(
+                words(&format!(
+                    "netsh advfirewall firewall add rule name={RULE} dir=out action=block remoteip=2000::/3"
+                )),
+                windows_ipv6_unblock(),
+            )?;
+            self.apply(
+                powershell(&format!(
+                    "$ErrorActionPreference='Stop'; Add-DnsClientNrptRule -Namespace '.' -NameServers '{DNS}' -Comment 'ALRU'"
+                )),
+                windows_dns_remove(),
+            )?;
+            return Ok(());
+        }
+        if std::path::Path::new("/proc/net/if_inet6").exists() {
+            for net in ["::/1", "8000::/1"] {
+                self.add(
+                    format!("ip -6 route add unreachable {net}"),
+                    format!("ip -6 route del unreachable {net}"),
+                )?;
+            }
+        }
+        let current = std::fs::read(RESOLV)?;
+        if String::from_utf8_lossy(&current).contains("127.0.0.53") {
+            // systemd-resolved forgets these when the adapter disappears.
+            run(&words(&format!("resolvectl dns {ADAPTER} {DNS}")))?;
+            run(&words(&format!("resolvectl domain {ADAPTER} ~.")))?;
+            run(&words(&format!("resolvectl default-route {ADAPTER} yes")))?;
+        } else {
+            self.resolv = Some(current);
+            std::fs::write(RESOLV, format!("nameserver {DNS}\n"))?;
+        }
         Ok(())
     }
 
@@ -100,12 +190,18 @@ impl Routes {
         } else {
             return Err("--all is supported on Linux and Windows only".into());
         }
+        routes.close_leaks()?;
         Ok(routes)
     }
 }
 
 impl Drop for Routes {
     fn drop(&mut self) {
+        if let Some(original) = self.resolv.take() {
+            if let Err(e) = std::fs::write(RESOLV, original) {
+                eprintln!("could not restore {RESOLV}: {e}");
+            }
+        }
         for command in self.undo.iter().rev() {
             if let Err(e) = run(command) {
                 eprintln!("route cleanup: {e}");

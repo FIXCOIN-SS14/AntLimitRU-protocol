@@ -21,6 +21,7 @@ const USAGE: &str = "usage:
   alru-node keygen <dir>
   alru-node serve <ip:port> <dir>
   alru-node ping <ip:port> <dir> [message]
+  alru-node cleanup    (undo --all settings after a crash)
   alru-node tunnel-serve <ip:port> <dir>      (administrator rights)
   alru-node tunnel-connect <ip:port> <dir> [--all]    (administrator rights)";
 
@@ -171,6 +172,7 @@ async fn main() -> Result<(), Error> {
             let config = client_config(authority(dir)?, &Identity::load(dir, "client")?)?;
             connect(address.parse()?, config, !flags.is_empty()).await?;
         }
+        ["cleanup"] => routes::cleanup(),
         _ => return Err(USAGE.into()),
     }
     Ok(())

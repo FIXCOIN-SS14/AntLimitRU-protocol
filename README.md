@@ -21,9 +21,9 @@ Run tests (Rust 1.88+): `cargo test --workspace`
 Docs: [ALWP](docs/en/ALWP.md), [architecture](docs/en/ARCHITECTURE.md), [roadmap](ROADMAP.md).
 
 ## Tunnel / Туннель (experimental / экспериментально)
-Needs administrator rights. On Windows put `wintun.dll` (from https://www.wintun.net) next to `alru-node.exe`. Without `--all` only `10.77.0.1` and `10.77.0.2` are reachable. With `--all` all IPv4 traffic goes through the node (run `sudo sh scripts/server-nat.sh on eth0` on the server). **IPv6 and DNS to your local router still bypass the tunnel.** Tested on Linux only (`scripts/tun-test.sh`).
+Needs administrator rights. On Windows put `wintun.dll` (from https://www.wintun.net) next to `alru-node.exe`. Without `--all` only `10.77.0.1` and `10.77.0.2` are reachable. With `--all` all IPv4 traffic goes through the node (run `sudo sh scripts/server-nat.sh on eth0` on the server). IPv6 is blocked and DNS goes to `1.1.1.1` through the tunnel. If the client was killed, run `alru-node cleanup` (on Linux also check `/etc/resolv.conf`). On Windows the IPv6 block needs Windows Firewall enabled. Tested on Linux only (`scripts/tun-test.sh`).
 
-Нужны права администратора. На Windows положите `wintun.dll` (с https://www.wintun.net) рядом с `alru-node.exe`. Без `--all` доступны только `10.77.0.1` и `10.77.0.2`. С `--all` весь IPv4-трафик идёт через сервер (на сервере выполните `sudo sh scripts/server-nat.sh on eth0`). **IPv6 и DNS-запросы к домашнему роутеру идут мимо туннеля.** Проверено только на Linux.
+Нужны права администратора. На Windows положите `wintun.dll` (с https://www.wintun.net) рядом с `alru-node.exe`. Без `--all` доступны только `10.77.0.1` и `10.77.0.2`. С `--all` весь IPv4-трафик идёт через сервер (на сервере выполните `sudo sh scripts/server-nat.sh on eth0`). IPv6 блокируется, DNS идёт на `1.1.1.1` через туннель. Если клиент был принудительно закрыт, выполните `alru-node cleanup` (на Linux проверьте и `/etc/resolv.conf`). На Windows блокировка IPv6 работает при включённом брандмауэре. Проверено только на Linux.
 
 ```bash
 alru-node tunnel-serve 0.0.0.0:7443 keys          # server / сервер

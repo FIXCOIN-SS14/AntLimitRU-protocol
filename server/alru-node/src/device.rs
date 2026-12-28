@@ -8,6 +8,9 @@ use alru_core::tunnel::MTU;
 use alru_security::Error;
 use tokio::sync::mpsc::{channel, Receiver, Sender};
 
+/// Name of the virtual adapter on Linux and Windows.
+pub const ADAPTER: &str = "alru0";
+
 /// Packets read from the adapter, and packets to write to it.
 pub type Channels = (Receiver<Vec<u8>>, Sender<Vec<u8>>);
 
@@ -19,6 +22,9 @@ pub fn open(address: Ipv4Addr) -> Result<Channels, Error> {
         .netmask((255, 255, 255, 0))
         .mtu(MTU)
         .up();
+    // A fixed name lets the DNS settings refer to the adapter.
+    #[cfg(any(target_os = "linux", windows))]
+    config.tun_name(ADAPTER);
     let device = Arc::new(tun::create_as_async(&config)?);
     let (read_tx, read_rx) = channel(256);
     let (write_tx, mut write_rx) = channel::<Vec<u8>>(256);
