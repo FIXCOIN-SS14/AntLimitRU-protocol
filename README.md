@@ -21,13 +21,13 @@ Run tests (Rust 1.88+): `cargo test --workspace`
 Docs: [ALWP](docs/en/ALWP.md), [architecture](docs/en/ARCHITECTURE.md), [roadmap](ROADMAP.md).
 
 ## Tunnel / Туннель (experimental / экспериментально)
-Needs administrator rights. On Windows put `wintun.dll` (from https://www.wintun.net) next to `alru-node.exe`. Only `10.77.0.1` (node) and `10.77.0.2` (client) are reachable; internet traffic is not redirected. Tested on Linux only (`scripts/tun-test.sh`).
+Needs administrator rights. On Windows put `wintun.dll` (from https://www.wintun.net) next to `alru-node.exe`. Without `--all` only `10.77.0.1` and `10.77.0.2` are reachable. With `--all` all IPv4 traffic goes through the node (run `sudo sh scripts/server-nat.sh on eth0` on the server). **IPv6 and DNS to your local router still bypass the tunnel.** Tested on Linux only (`scripts/tun-test.sh`).
 
-Нужны права администратора. На Windows положите `wintun.dll` (с https://www.wintun.net) рядом с `alru-node.exe`. Доступны только `10.77.0.1` (сервер) и `10.77.0.2` (клиент), интернет-трафик не перенаправляется. Проверено только на Linux.
+Нужны права администратора. На Windows положите `wintun.dll` (с https://www.wintun.net) рядом с `alru-node.exe`. Без `--all` доступны только `10.77.0.1` и `10.77.0.2`. С `--all` весь IPv4-трафик идёт через сервер (на сервере выполните `sudo sh scripts/server-nat.sh on eth0`). **IPv6 и DNS-запросы к домашнему роутеру идут мимо туннеля.** Проверено только на Linux.
 
 ```bash
 alru-node tunnel-serve 0.0.0.0:7443 keys          # server / сервер
-alru-node tunnel-connect SERVER_IP:7443 keys      # client / клиент
+alru-node tunnel-connect SERVER_IP:7443 keys --all   # client / клиент
 ```
 
 ## Quick start / Быстрый старт

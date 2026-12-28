@@ -13,7 +13,7 @@ alru-core = { path = "../../core/alru-core" }
 alru-monitor = { path = "../../core/alru-monitor" }
 alru-security = { path = "../../core/alru-security" }
 tun = { version = "0.8", features = ["async"] }
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 
 [dev-dependencies]
 alru-protocol = { path = "../../core/alru-protocol" }

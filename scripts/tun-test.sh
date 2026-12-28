@@ -1,26 +1,46 @@
 #!/bin/sh
-# Real tunnel test on Linux: two network namespaces on one machine. Needs root.
+# Real tunnel test on Linux with three namespaces:
+# client (alru-c) - server (alru-s) - "internet" host (alru-w). Needs root.
 set -eu
-B=${1:-target/debug/alru-node}
+B=$(realpath "${1:-target/debug/alru-node}")
+HERE=$(dirname "$(realpath "$0")")
 K=$(mktemp -d)
+S= C=
 cleanup() {
-    kill ${S:-} ${C:-} 2>/dev/null || true
-    ip netns del alru-a 2>/dev/null || true
-    ip netns del alru-b 2>/dev/null || true
+    kill $S $C 2>/dev/null || true
+    for n in c s w; do ip netns del alru-$n 2>/dev/null || true; done
     rm -rf "$K"
 }
 trap cleanup EXIT
-ip netns add alru-a
-ip netns add alru-b
-ip link add alru-va netns alru-a type veth peer name alru-vb netns alru-b
-ip -n alru-a addr add 192.168.250.1/24 dev alru-va
-ip -n alru-b addr add 192.168.250.2/24 dev alru-vb
-ip -n alru-a link set alru-va up
-ip -n alru-b link set alru-vb up
+in_c() { ip netns exec alru-c "$@"; }
+in_s() { ip netns exec alru-s "$@"; }
+for n in c s w; do ip netns add alru-$n; ip -n alru-$n link set lo up; done
+ip link add c0 netns alru-c type veth peer name s0 netns alru-s
+ip link add s1 netns alru-s type veth peer name w0 netns alru-w
+ip -n alru-c addr add 192.168.250.2/24 dev c0
+ip -n alru-s addr add 192.168.250.1/24 dev s0
+ip -n alru-s addr add 203.0.113.1/24 dev s1
+ip -n alru-w addr add 203.0.113.10/24 dev w0
+for l in c:c0 s:s0 s:s1 w:w0; do ip -n alru-${l%:*} link set ${l#*:} up; done
+ip -n alru-c route add default via 192.168.250.1
 "$B" keygen "$K"
-ip netns exec alru-a "$B" tunnel-serve 192.168.250.1:7443 "$K" & S=$!
+in_s sh "$HERE/server-nat.sh" on s1
+server() { ip netns exec alru-s "$B" tunnel-serve 192.168.250.1:7443 "$K" & S=$!; }
+server
 sleep 1
-ip netns exec alru-b "$B" tunnel-connect 192.168.250.1:7443 "$K" & C=$!
+ip netns exec alru-c "$B" tunnel-connect 192.168.250.1:7443 "$K" --all & C=$!
 sleep 2
-ip netns exec alru-b ping -c 3 -W 2 10.77.0.1
-ip netns exec alru-b ping -c 2 -W 2 -s 1300 10.77.0.1
+echo "== through the tunnel (the web host has no route back without NAT)"
+in_c ip route get 203.0.113.10
+in_c ping -c 2 -W 2 203.0.113.10
+echo "== server restart"
+kill $S; wait $S 2>/dev/null || true
+sleep 2
+in_c ip route get 203.0.113.10
+server
+sleep 12
+in_c ping -c 2 -W 2 203.0.113.10
+echo "== Ctrl+C restores routes"
+kill -INT $C; wait $C
+C=
+in_c ip route

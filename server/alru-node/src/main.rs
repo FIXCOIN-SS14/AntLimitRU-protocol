@@ -1,14 +1,16 @@
 //! ALRU test node and client: `keygen`, `serve`, `ping`.
 
 mod device;
+mod routes;
 
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use alru_core::{tunnel, Client};
 use alru_monitor::Traffic;
-use alru_security::rustls_types::CertificateDer;
+use alru_security::rustls_types::{CertificateDer, ClientConfig};
 use alru_security::{client_config, server_config, write_new, Authority, Error, Identity};
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
@@ -20,7 +22,7 @@ const USAGE: &str = "usage:
   alru-node serve <ip:port> <dir>
   alru-node ping <ip:port> <dir> [message]
   alru-node tunnel-serve <ip:port> <dir>      (administrator rights)
-  alru-node tunnel-connect <ip:port> <dir>    (administrator rights)";
+  alru-node tunnel-connect <ip:port> <dir> [--all]    (administrator rights)";
 
 fn keygen(dir: &Path) -> Result<(), Error> {
     std::fs::create_dir_all(dir)?;
@@ -32,6 +34,52 @@ fn keygen(dir: &Path) -> Result<(), Error> {
 
 fn authority(dir: &Path) -> Result<CertificateDer<'static>, Error> {
     Ok(std::fs::read(dir.join("ca.crt"))?.into())
+}
+
+/// Keep the tunnel up until Ctrl+C. Routes stay while reconnecting, so
+/// traffic is dropped instead of leaving outside the tunnel.
+async fn connect(address: SocketAddr, config: Arc<ClientConfig>, all: bool) -> Result<(), Error> {
+    let traffic = Arc::new(Traffic::default());
+    // Fail early on wrong keys or address, before touching the system.
+    let mut first =
+        Some(Client::connect(address, NODE_NAME, config.clone(), traffic.clone()).await?);
+    let (mut from_tun, to_tun) = device::open(tunnel::CLIENT_IP)?;
+    let _routes = match all {
+        true => Some(routes::Routes::full_tunnel(address.ip())?),
+        false => None,
+    };
+    let session = async {
+        let mut delay = 1;
+        loop {
+            let client = match first.take() {
+                Some(client) => Ok(client),
+                None => Client::connect(address, NODE_NAME, config.clone(), traffic.clone()).await,
+            };
+            let error = match client {
+                Ok(client) => {
+                    println!("connected");
+                    delay = 1;
+                    // Drop packets queued while disconnected.
+                    while from_tun.try_recv().is_ok() {}
+                    client.tunnel(&mut from_tun, to_tun.clone()).await.err()
+                }
+                Err(e) => Some(e),
+            };
+            println!("disconnected: {error:?}; reconnecting in {delay} s");
+            tokio::time::sleep(Duration::from_secs(delay)).await;
+            delay = (delay * 2).min(30);
+        }
+    };
+    tokio::select! {
+        () = session => {}
+        result = tokio::signal::ctrl_c() => result?,
+    }
+    println!(
+        "stopped; ALWP bytes: sent {}, received {}",
+        traffic.sent(),
+        traffic.received()
+    );
+    Ok(())
 }
 
 #[tokio::main]
@@ -55,7 +103,7 @@ async fn main() -> Result<(), Error> {
                     Ok(accepted) => accepted,
                     Err(e) => {
                         eprintln!("accept: {e}");
-                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                        tokio::time::sleep(Duration::from_millis(100)).await;
                         continue;
                     }
                 };
@@ -118,14 +166,10 @@ async fn main() -> Result<(), Error> {
                 );
             }
         }
-        ["tunnel-connect", address, dir] => {
+        ["tunnel-connect", address, dir, flags @ ..] if flags.is_empty() || flags == ["--all"] => {
             let dir = Path::new(dir);
             let config = client_config(authority(dir)?, &Identity::load(dir, "client")?)?;
-            let traffic = Arc::new(Traffic::default());
-            let client = Client::connect(address.parse()?, NODE_NAME, config, traffic).await?;
-            let (mut from_tun, to_tun) = device::open(tunnel::CLIENT_IP)?;
-            println!("connected: {} -> {}", tunnel::CLIENT_IP, tunnel::NODE_IP);
-            client.tunnel(&mut from_tun, to_tun).await?;
+            connect(address.parse()?, config, !flags.is_empty()).await?;
         }
         _ => return Err(USAGE.into()),
     }
