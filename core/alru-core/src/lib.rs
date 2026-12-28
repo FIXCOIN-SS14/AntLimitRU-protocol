@@ -1,6 +1,9 @@
 //! ALWP sessions over TLS: Hello, HelloAck, then Ping and Data, then Close.
 //!
-//! The node only **echoes** data. It does not forward traffic anywhere yet.
+//! [`serve`] only echoes data. [`tunnel`] carries IPv4 packets between a client
+//! and a node; nothing is forwarded beyond the node.
+
+pub mod tunnel;
 
 use std::io;
 use std::net::SocketAddr;
@@ -48,7 +51,7 @@ struct Session<S> {
     next_recv: u64,
 }
 
-impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
+impl<S> Session<S> {
     fn new(link: Framed<S>) -> Self {
         Self {
             link,
@@ -58,7 +61,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
         }
     }
 
-    async fn send(&mut self, message_type: MessageType, payload: Vec<u8>) -> io::Result<()> {
+    async fn send(&mut self, message_type: MessageType, payload: Vec<u8>) -> io::Result<()>
+    where
+        S: AsyncWrite + Unpin,
+    {
         let packet = Packet {
             message_type,
             flags: Flags::default(),
@@ -72,7 +78,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
     }
 
     /// Receive and check sequence and tag. The session ID is checked by callers.
-    async fn recv(&mut self, limit: Duration) -> io::Result<Packet> {
+    async fn recv(&mut self, limit: Duration) -> io::Result<Packet>
+    where
+        S: AsyncRead + Unpin,
+    {
         let packet = limited(limit, self.link.recv()).await?;
         if packet.sequence != self.next_recv || packet.tag != [0; TAG_LEN] {
             return Err(invalid("bad sequence or tag"));
@@ -81,7 +90,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
         Ok(packet)
     }
 
-    async fn expect(&mut self, message_type: MessageType) -> io::Result<Packet> {
+    async fn expect(&mut self, message_type: MessageType) -> io::Result<Packet>
+    where
+        S: AsyncRead + Unpin,
+    {
         let packet = self.recv(TIMEOUT).await?;
         if packet.message_type != message_type || packet.session_id != self.id {
             return Err(invalid("unexpected message"));
@@ -143,12 +155,12 @@ impl Client {
     }
 }
 
-/// Serve one accepted TCP connection until Close or an error.
-pub async fn serve(
+/// TLS handshake and Hello exchange on the node side.
+async fn accept(
     tcp: TcpStream,
     config: Arc<ServerConfig>,
     traffic: Arc<Traffic>,
-) -> io::Result<()> {
+) -> io::Result<Session<tokio_rustls::server::TlsStream<TcpStream>>> {
     let tls = limited(TIMEOUT, TlsAcceptor::from(config).accept(tcp)).await?;
     let mut session = Session::new(Framed::new(tls, traffic));
     let hello = session.expect(MessageType::Hello).await?;
@@ -156,6 +168,16 @@ pub async fn serve(
     let version = negotiate(SUPPORTED_VERSIONS, offered).ok_or_else(|| invalid("no version"))?;
     session.id = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
     session.send(MessageType::HelloAck, vec![version]).await?;
+    Ok(session)
+}
+
+/// Serve one accepted TCP connection until Close or an error.
+pub async fn serve(
+    tcp: TcpStream,
+    config: Arc<ServerConfig>,
+    traffic: Arc<Traffic>,
+) -> io::Result<()> {
+    let mut session = accept(tcp, config, traffic).await?;
     loop {
         let packet = session.recv(IDLE_TIMEOUT).await?;
         if packet.session_id != session.id {

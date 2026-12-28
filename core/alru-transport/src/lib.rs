@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use alru_monitor::Traffic;
 use alru_protocol::{DecodeError, Packet};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadHalf, WriteHalf};
 
 /// A stream that sends and receives whole packets.
 pub struct Framed<S> {
@@ -14,7 +14,7 @@ pub struct Framed<S> {
     traffic: Arc<Traffic>,
 }
 
-impl<S: AsyncRead + AsyncWrite + Unpin> Framed<S> {
+impl<S> Framed<S> {
     /// Wrap a stream and count its traffic.
     pub fn new(stream: S, traffic: Arc<Traffic>) -> Self {
         Self {
@@ -24,8 +24,25 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Framed<S> {
         }
     }
 
+    /// Split into a receiving and a sending half for full-duplex use.
+    pub fn split(self) -> (Framed<ReadHalf<S>>, Framed<WriteHalf<S>>)
+    where
+        S: AsyncRead + AsyncWrite,
+    {
+        let (read, write) = tokio::io::split(self.stream);
+        let reader = Framed {
+            stream: read,
+            buffer: self.buffer,
+            traffic: self.traffic.clone(),
+        };
+        (reader, Framed::new(write, self.traffic))
+    }
+
     /// Send one packet.
-    pub async fn send(&mut self, packet: &Packet) -> io::Result<()> {
+    pub async fn send(&mut self, packet: &Packet) -> io::Result<()>
+    where
+        S: AsyncWrite + Unpin,
+    {
         let bytes = packet
             .encode()
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
@@ -36,7 +53,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Framed<S> {
     }
 
     /// Receive one packet. Drop the connection on timeout.
-    pub async fn recv(&mut self) -> io::Result<Packet> {
+    pub async fn recv(&mut self) -> io::Result<Packet>
+    where
+        S: AsyncRead + Unpin,
+    {
         let mut chunk = [0u8; 4096];
         loop {
             match Packet::decode(&self.buffer) {
@@ -57,7 +77,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Framed<S> {
     }
 
     /// Close the write side cleanly.
-    pub async fn shutdown(&mut self) -> io::Result<()> {
+    pub async fn shutdown(&mut self) -> io::Result<()>
+    where
+        S: AsyncWrite + Unpin,
+    {
         self.stream.shutdown().await
     }
 }

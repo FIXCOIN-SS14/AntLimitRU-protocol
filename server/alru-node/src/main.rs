@@ -1,10 +1,12 @@
 //! ALRU test node and client: `keygen`, `serve`, `ping`.
 
+mod device;
+
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 
-use alru_core::Client;
+use alru_core::{tunnel, Client};
 use alru_monitor::Traffic;
 use alru_security::rustls_types::CertificateDer;
 use alru_security::{client_config, server_config, write_new, Authority, Error, Identity};
@@ -16,7 +18,9 @@ const MAX_CONNECTIONS: usize = 128;
 const USAGE: &str = "usage:
   alru-node keygen <dir>
   alru-node serve <ip:port> <dir>
-  alru-node ping <ip:port> <dir> [message]";
+  alru-node ping <ip:port> <dir> [message]
+  alru-node tunnel-serve <ip:port> <dir>      (administrator rights)
+  alru-node tunnel-connect <ip:port> <dir>    (administrator rights)";
 
 fn keygen(dir: &Path) -> Result<(), Error> {
     std::fs::create_dir_all(dir)?;
@@ -84,6 +88,44 @@ async fn main() -> Result<(), Error> {
                 traffic.sent(),
                 traffic.received()
             );
+        }
+        ["tunnel-serve", address, dir] => {
+            let dir = Path::new(dir);
+            let config = server_config(authority(dir)?, &Identity::load(dir, "node")?)?;
+            let listener = TcpListener::bind(address.parse::<SocketAddr>()?).await?;
+            let (mut from_tun, to_tun) = device::open(tunnel::NODE_IP)?;
+            println!(
+                "tunnel node on {}, {}",
+                listener.local_addr()?,
+                tunnel::NODE_IP
+            );
+            // One client at a time.
+            loop {
+                let (tcp, peer) = listener.accept().await?;
+                let traffic = Arc::new(Traffic::default());
+                let result = tunnel::serve(
+                    tcp,
+                    config.clone(),
+                    traffic.clone(),
+                    &mut from_tun,
+                    to_tun.clone(),
+                )
+                .await;
+                println!(
+                    "{peer}: {result:?}, received {} B, sent {} B",
+                    traffic.received(),
+                    traffic.sent()
+                );
+            }
+        }
+        ["tunnel-connect", address, dir] => {
+            let dir = Path::new(dir);
+            let config = client_config(authority(dir)?, &Identity::load(dir, "client")?)?;
+            let traffic = Arc::new(Traffic::default());
+            let client = Client::connect(address.parse()?, NODE_NAME, config, traffic).await?;
+            let (mut from_tun, to_tun) = device::open(tunnel::CLIENT_IP)?;
+            println!("connected: {} -> {}", tunnel::CLIENT_IP, tunnel::NODE_IP);
+            client.tunnel(&mut from_tun, to_tun).await?;
         }
         _ => return Err(USAGE.into()),
     }

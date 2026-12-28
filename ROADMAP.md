@@ -2,7 +2,7 @@
 - [x] 1. Foundation / основа: workspace, ALWP draft, framing, tests, CI
 - [ ] 2. Security / безопасность: mTLS done; key storage, revocation pending / mTLS готов; нет хранения ключей и отзыва
 - [x] 3. First connection / первое соединение: localhost echo over TCP + TLS, traffic counters / эхо на localhost, счётчики трафика
-- [ ] 4. Windows client
+- [ ] 4. Windows client: packet tunnel works on Linux; Windows untested, no routing or UI / туннель работает на Linux; Windows не проверен, нет маршрутизации и интерфейса
 - [ ] 5. Multi-server
 - [ ] 6. Linux, macOS, Android, iOS
 - [ ] 7. Stable release 1.0

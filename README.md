@@ -7,7 +7,7 @@
 
 Проект не делает зарубежный трафик «российским» и не гарантирует освобождение от тарификации провайдера.
 
-Запуск тестов (Rust 1.85+): `cargo test --workspace`
+Запуск тестов (Rust 1.88+): `cargo test --workspace`
 
 Документация: [ALWP](docs/ru/ALWP.md), [архитектура](docs/ru/ARCHITECTURE.md), [план](ROADMAP.md).
 
@@ -16,9 +16,19 @@ Open-source, self-hosted VPN protocol in Rust. **Early development: there is no 
 
 The project does not make foreign traffic domestic and does not guarantee any exemption from ISP billing.
 
-Run tests (Rust 1.85+): `cargo test --workspace`
+Run tests (Rust 1.88+): `cargo test --workspace`
 
 Docs: [ALWP](docs/en/ALWP.md), [architecture](docs/en/ARCHITECTURE.md), [roadmap](ROADMAP.md).
+
+## Tunnel / Туннель (experimental / экспериментально)
+Needs administrator rights. On Windows put `wintun.dll` (from https://www.wintun.net) next to `alru-node.exe`. Only `10.77.0.1` (node) and `10.77.0.2` (client) are reachable; internet traffic is not redirected. Tested on Linux only (`scripts/tun-test.sh`).
+
+Нужны права администратора. На Windows положите `wintun.dll` (с https://www.wintun.net) рядом с `alru-node.exe`. Доступны только `10.77.0.1` (сервер) и `10.77.0.2` (клиент), интернет-трафик не перенаправляется. Проверено только на Linux.
+
+```bash
+alru-node tunnel-serve 0.0.0.0:7443 keys          # server / сервер
+alru-node tunnel-connect SERVER_IP:7443 keys      # client / клиент
+```
 
 ## Quick start / Быстрый старт
 ```bash
