@@ -30,6 +30,9 @@ alru-node tunnel-serve 0.0.0.0:7443 keys          # server / сервер
 alru-node tunnel-connect SERVER_IP:7443 keys --all   # client / клиент
 ```
 
+## Download / Скачать
+Actions → latest green run / последняя зелёная сборка → Artifacts: `alru-windows-x64`, `alru-linux-x64`. GitHub sign-in required / нужен вход в GitHub. Linux: `chmod +x alru-node`. These are unsigned test builds / это неподписанные тестовые сборки.
+
 ## Quick start / Быстрый старт
 ```bash
 cargo run -p alru-node -- keygen keys
